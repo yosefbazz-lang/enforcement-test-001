@@ -1,0 +1,30 @@
+name: team-gate
+# Enforcement gate. The workflow and the checker are taken from the BASE commit
+# (pull_request_target), never from the PR head, so a PR cannot weaken its own gate.
+# Read-only: no checkout of PR code, minimal permissions.
+on:
+  pull_request_target:
+    types: [opened, synchronize, reopened, edited]
+permissions:
+  contents: read
+  pull-requests: read
+jobs:
+  gate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout base (checker + workflow from base, never PR head)
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.base.sha }}
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Unit tests of the checker (S0-S9 + bypasses)
+        run: python3 tools/test_merge_gate.py
+      - name: Fetch real PR + comments via API
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 tools/fetch_gate.py "${{ github.repository }}" "${{ github.event.pull_request.number }}" /tmp/gate
+      - name: Enforce the merge gate on the real PR
+        run: python3 tools/merge_gate_check.py /tmp/gate/pr.json /tmp/gate/comments.json
