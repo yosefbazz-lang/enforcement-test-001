@@ -1,0 +1,22 @@
+name: team-gate-selftest
+# Bootstrap only: runs the checker's unit tests on the PR code so this PR has a green
+# check. The real enforcement is team-gate.yml (pull_request_target, checker from base).
+# Read-only, no secrets, no PR secrets, no writes.
+on:
+  pull_request:
+    paths:
+      - 'tools/**'
+      - '.github/workflows/team-gate*.yml'
+permissions:
+  contents: read
+jobs:
+  selftest:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Unit tests (S0-S9 + bypasses)
+        run: python3 tools/test_merge_gate.py
