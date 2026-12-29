@@ -25,20 +25,34 @@ def get(path):
         return json.load(r)
 
 
+def get_all(path, key=None):
+    """Read every page, so a long real comment board is not truncated at 100."""
+    items = []
+    page = 1
+    sep = "&" if "?" in path else "?"
+    while True:
+        data = get(f"{path}{sep}per_page=100&page={page}")
+        batch = data.get(key, []) if key else data
+        items.extend(batch)
+        if len(batch) < 100:
+            return items
+        page += 1
+
+
 def main():
     repo, number, out = sys.argv[1], sys.argv[2], sys.argv[3]
     os.makedirs(out, exist_ok=True)
     pull = get(f"/repos/{repo}/pulls/{number}")
     head = pull["head"]["sha"]
-    checks = get(f"/repos/{repo}/commits/{head}/check-runs?per_page=100")
+    checks = get_all(f"/repos/{repo}/commits/{head}/check-runs", key="check_runs")
     pr = {
         "number": pull["number"],
         "draft": pull["draft"],
         "head_sha": head,
         "builder": pull["user"]["login"],
-        "check_runs": checks.get("check_runs", []),
+        "check_runs": checks,
     }
-    comments = get(f"/repos/{repo}/issues/{number}/comments?per_page=100")
+    comments = get_all(f"/repos/{repo}/issues/{number}/comments")
     board = [
         {
             "id": c["id"],

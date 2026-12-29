@@ -1,30 +1,42 @@
 name: team-gate
-# Enforcement gate. The workflow and the checker are taken from the BASE commit
-# (pull_request_target), never from the PR head, so a PR cannot weaken its own gate.
-# Read-only: no checkout of PR code, minimal permissions.
+# Enforcement gate. The workflow AND the checker are taken from the default branch
+# (pull_request_target / issue_comment), never from the PR head, so a PR cannot
+# weaken its own gate. Read-only: no checkout of PR code, least-privilege permissions.
+#
+# Re-evaluates on PR changes, on ready_for_review (leaving draft), and on comment
+# create/edit/delete so the gate reacts to the real Delta/Gamma verdict board.
 on:
   pull_request_target:
-    types: [opened, synchronize, reopened, edited]
+    types: [opened, synchronize, reopened, edited, ready_for_review]
+  issue_comment:
+    types: [created, edited, deleted]
 permissions:
   contents: read
   pull-requests: read
+  checks: read   # fetch_gate reads check-runs of the head (required for private repos)
+concurrency:
+  group: team-gate-${{ github.event.pull_request.number || github.event.issue.number }}
+  cancel-in-progress: true
 jobs:
   gate:
+    # issue_comment also fires on plain issues; only gate pull requests.
+    if: github.event_name != 'issue_comment' || github.event.issue.pull_request
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
-      - name: Checkout base (checker + workflow from base, never PR head)
+      - name: Checkout base (checker + workflow from the default branch, never PR head)
         uses: actions/checkout@v4
         with:
-          ref: ${{ github.event.pull_request.base.sha }}
+          ref: ${{ github.event.repository.default_branch }}
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
-      - name: Unit tests of the checker (S0-S9 + bypasses)
+      - name: Unit tests of the checker (S0-S9 + bypasses + workflow config)
         run: python3 tools/test_merge_gate.py
       - name: Fetch real PR + comments via API
         env:
           GH_TOKEN: ${{ github.token }}
-        run: python3 tools/fetch_gate.py "${{ github.repository }}" "${{ github.event.pull_request.number }}" /tmp/gate
+          PR_NUMBER: ${{ github.event.pull_request.number || github.event.issue.number }}
+        run: python3 tools/fetch_gate.py "${{ github.repository }}" "$PR_NUMBER" /tmp/gate
       - name: Enforce the merge gate on the real PR
         run: python3 tools/merge_gate_check.py /tmp/gate/pr.json /tmp/gate/comments.json
