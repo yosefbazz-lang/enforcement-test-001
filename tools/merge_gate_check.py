@@ -8,7 +8,7 @@ The gate is decided from real API data only. The PR cannot influence it:
 - the builder account may not approve its own PR;
 - a later revocation by the same author cancels a verdict.
 
-Exit 0 = pass, exit 1 = blocked (reason printed). `--selftest` runs the checks.
+Exit 0 = pass, exit 1 = blocked (every blocking reason printed, first line = primary).
 """
 import json
 import sys
@@ -96,27 +96,38 @@ def _find_verdict(board, who, allowed, number, head):
     return hits[-1] if hits else None
 
 
-def check(pr, board):
+def reasons(pr, board):
+    """Every blocking reason, most fundamental first. Empty list = pass.
+
+    A missing verdict must stay visible even when the PR is also blocked for another
+    reason, so the exact-SHA requirement is auditable from a real, non-green PR.
+    """
+    out = []
     if pr.get("draft"):
-        return "draft"
+        out.append("draft")
     if pr.get("number") is None:
-        return "no-pr"
+        out.append("no-pr")
+        return out
     if not ci_green(pr):
-        return "ci-not-green"
+        out.append("ci-not-green")
     builder = pr.get("builder")
-    for who, allowed in ROLES:
-        if builder in allowed:
-            return "self"
+    if any(builder in allowed for _, allowed in ROLES):
+        out.append("self")
     for who, allowed in ROLES:
         if _find_verdict(board, who, allowed, pr["number"], pr["head_sha"]) is None:
-            return "missing-" + who.lower()
+            out.append("missing-" + who.lower())
     # One comment can never satisfy two roles: the first lines differ, so a single
     # comment fails the other role. Defense in depth:
     ids = [(_find_verdict(board, who, allowed, pr["number"], pr["head_sha"]) or {}).get("id")
            for who, allowed in ROLES]
     if ids[0] is not None and str(ids[0]) == str(ids[1]):
-        return "same-comment"
-    return None
+        out.append("same-comment")
+    return out
+
+
+def check(pr, board):
+    found = reasons(pr, board)
+    return found[0] if found else None
 
 
 def main():
@@ -126,9 +137,9 @@ def main():
         return
     pr = json.load(open(sys.argv[1], encoding="utf-8"))
     board = json.load(open(sys.argv[2], encoding="utf-8"))
-    reason = check(pr, board)
-    print(reason or "ok")
-    sys.exit(1 if reason else 0)
+    found = reasons(pr, board)
+    print("\n".join(found) if found else "ok")
+    sys.exit(1 if found else 0)
 
 
 if __name__ == "__main__":
